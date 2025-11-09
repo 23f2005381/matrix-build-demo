@@ -1,0 +1,192 @@
+# =============================================================================
+# FILE: .github/workflows/matrix-build.yml
+# =============================================================================
+name: Multi-Platform Matrix Build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:  # Allow manual trigger
+
+jobs:
+  matrix-build:
+    name: Build on ${{ matrix.os }} with Node ${{ matrix.node-version }}
+    runs-on: ${{ matrix.os }}
+    
+    strategy:
+      matrix:
+        # Multi-dimensional matrix: OS + Node version
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node-version: [18, 20]
+        include:
+          # Add Python variant for additional diversity
+          - os: ubuntu-latest
+            runtime: python
+            python-version: '3.11'
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      
+      - name: matrix-80599e6
+        run: |
+          echo "=========================================="
+          echo "Matrix Build Configuration"
+          echo "=========================================="
+          echo "OS: ${{ matrix.os }}"
+          echo "Node Version: ${{ matrix.node-version }}"
+          echo "Runtime: ${{ matrix.runtime || 'node' }}"
+          echo "Python Version: ${{ matrix.python-version || 'N/A' }}"
+          echo "=========================================="
+      
+      # Setup Node.js for Node builds
+      - name: Setup Node.js ${{ matrix.node-version }}
+        if: matrix.runtime != 'python'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      
+      # Setup Python for Python builds
+      - name: Setup Python ${{ matrix.python-version }}
+        if: matrix.runtime == 'python'
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      
+      # Generate build artifact for Node builds
+      - name: Generate Node build artifact
+        if: matrix.runtime != 'python'
+        shell: bash
+        run: |
+          mkdir -p build
+          
+          # Create a detailed build artifact
+          cat > build/build-info.json <<EOF
+          {
+            "timestamp": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")",
+            "os": "${{ matrix.os }}",
+            "node_version": "${{ matrix.node-version }}",
+            "runtime": "node",
+            "build_number": "${{ github.run_number }}",
+            "commit_sha": "${{ github.sha }}",
+            "ref": "${{ github.ref }}",
+            "workflow": "${{ github.workflow }}"
+          }
+          EOF
+          
+          # Create a sample build output
+          echo "Build completed successfully!" > build/output.txt
+          echo "Platform: ${{ matrix.os }}" >> build/output.txt
+          echo "Node.js Version: ${{ matrix.node-version }}" >> build/output.txt
+          
+          # Show what we built
+          cat build/build-info.json
+          cat build/output.txt
+      
+      # Generate build artifact for Python builds
+      - name: Generate Python build artifact
+        if: matrix.runtime == 'python'
+        shell: bash
+        run: |
+          mkdir -p build
+          
+          # Create a detailed build artifact
+          python3 -c "
+          import json
+          import datetime
+          import sys
+          
+          build_info = {
+              'timestamp': datetime.datetime.utcnow().isoformat() + 'Z',
+              'os': '${{ matrix.os }}',
+              'python_version': '${{ matrix.python-version }}',
+              'runtime': 'python',
+              'build_number': '${{ github.run_number }}',
+              'commit_sha': '${{ github.sha }}',
+              'ref': '${{ github.ref }}',
+              'workflow': '${{ github.workflow }}',
+              'python_info': {
+                  'version': sys.version,
+                  'platform': sys.platform
+              }
+          }
+          
+          with open('build/build-info.json', 'w') as f:
+              json.dump(build_info, f, indent=2)
+          "
+          
+          # Create a sample build output
+          echo "Python Build completed successfully!" > build/output.txt
+          echo "Platform: ${{ matrix.os }}" >> build/output.txt
+          echo "Python Version: ${{ matrix.python-version }}" >> build/output.txt
+          
+          # Show what we built
+          cat build/build-info.json
+          cat build/output.txt
+      
+      # Determine artifact name based on matrix configuration
+      - name: Set artifact name
+        id: artifact-name
+        shell: bash
+        run: |
+          if [ "${{ matrix.runtime }}" == "python" ]; then
+            echo "name=build-80599e6-python${{ matrix.python-version }}-${{ matrix.os }}" >> $GITHUB_OUTPUT
+          else
+            echo "name=build-80599e6-node${{ matrix.node-version }}-${{ matrix.os }}" >> $GITHUB_OUTPUT
+          fi
+      
+      # Upload build artifact
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.artifact-name.outputs.name }}
+          path: build/
+          retention-days: 7
+          if-no-files-found: error
+      
+      # Verify artifact was created
+      - name: Verify artifact contents
+        shell: bash
+        run: |
+          echo "Verifying artifact contents..."
+          ls -lah build/
+          echo ""
+          echo "Build info:"
+          cat build/build-info.json
+          echo ""
+          echo "Output:"
+          cat build/output.txt
+  
+  # Summary job that depends on all matrix builds
+  build-summary:
+    name: Build Summary
+    needs: matrix-build
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+      
+      - name: Generate build summary
+        run: |
+          echo "# Build Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "All matrix builds completed successfully! ✅" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Artifacts Generated" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          cd all-artifacts
+          for dir in */; do
+            echo "### ${dir%/}" >> $GITHUB_STEP_SUMMARY
+            echo '```json' >> $GITHUB_STEP_SUMMARY
+            cat "$dir/build-info.json" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          done
+          
+          echo "## Total Builds: $(ls -1 | wc -l)" >> $GITHUB_STEP_SUMMARY
